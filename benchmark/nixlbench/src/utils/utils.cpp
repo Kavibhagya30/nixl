@@ -147,7 +147,7 @@ NB_ARG_STRING(worker_type, XFERBENCH_WORKER_NIXL, "Type of worker [nixl, nvshmem
 NB_ARG_STRING(backend,
               XFERBENCH_BACKEND_UCX,
               "Name of NIXL backend [UCX, GDS, GDS_MT, AIS, POSIX, GPUNETIO, MOONCAKE, HF3FS, OBJ, "
-              "REDIS, WQS, GUSLI, AZURE_BLOB, DOCA_MEMOS, DAOS] (only used with nixl worker)");
+              "REDIS, WQS, GUSLI, AZURE_BLOB, GCS, DOCA_MEMOS, DAOS] (only used with nixl worker)");
 NB_ARG_STRING(initiator_seg_type,
               XFERBENCH_SEG_TYPE_DRAM,
               "Type of memory segment for initiator [DRAM, VRAM]. Note: the backend must support "
@@ -349,6 +349,9 @@ NB_ARG_STRING(azure_blob_connection_string,
               "Connection string for Azure Blob backend (alternative to connect to Azurite for "
               "local testing)");
 
+// GCS options - only used when backend is gcs
+NB_ARG_STRING(gcs_bucket_name, "", "Bucket name for the gcs backend");
+
 // DAOS options - data transfers use libdfs directly. The dfuse path is used only by
 // NIXLBench to seed READ tests, validate WRITE tests, and remove benchmark objects.
 NB_ARG_STRING(daos_pool, "", "DAOS pool label or UUID");
@@ -508,6 +511,7 @@ std::string xferBenchConfig::wqs_key_prefix = "";
 std::string xferBenchConfig::azure_blob_account_url = "";
 std::string xferBenchConfig::azure_blob_container_name = "";
 std::string xferBenchConfig::azure_blob_connection_string = "";
+std::string xferBenchConfig::gcs_bucket_name = "";
 std::string xferBenchConfig::daos_pool = "";
 std::string xferBenchConfig::daos_container = "";
 std::string xferBenchConfig::daos_system = "";
@@ -941,6 +945,13 @@ xferBenchConfig::loadParams(void) {
             azure_blob_container_name = NB_ARG(azure_blob_container_name);
             azure_blob_connection_string = NB_ARG(azure_blob_connection_string);
         }
+        if (backend == XFERBENCH_BACKEND_GCS) {
+            gcs_bucket_name = NB_ARG(gcs_bucket_name);
+            if (gcs_bucket_name.empty()) {
+                std::cerr << "Error: --gcs_bucket_name is required for the gcs backend" << std::endl;
+                return -1;
+            }
+        }
         if (backend == XFERBENCH_BACKEND_DAOS) {
             daos_pool = NB_ARG(daos_pool);
             daos_container = NB_ARG(daos_container);
@@ -1303,7 +1314,7 @@ xferBenchConfig::printConfig() {
         printOption(
             "Backend "
             "(--backend=[UCX,GDS,GDS_MT,AIS,POSIX,MOONCAKE,HF3FS,OBJ,REDIS,WQS,GUSLI,AZURE_BLOB,"
-            "DOCA_MEMOS,DAOS])",
+            "GCS,DOCA_MEMOS,DAOS])",
             backend);
         printOption("Enable pt (--enable_pt=[0,1])", std::to_string(enable_pt));
         printOption("Progress threads (--progress_threads=N)", std::to_string(progress_threads));
@@ -1377,6 +1388,10 @@ xferBenchConfig::printConfig() {
             printOption("Azure Blob Storage connection string "
                         "(--azure_blob_connection_string=connection-string)",
                         azure_blob_connection_string);
+        }
+
+        if (backend == XFERBENCH_BACKEND_GCS) {
+            printOption("GCS bucket name (--gcs_bucket_name=name)", gcs_bucket_name);
         }
 
         if (backend == XFERBENCH_BACKEND_DAOS) {
@@ -2076,6 +2091,8 @@ xferBenchUtils::putObj(size_t buffer_size, const std::string &name) {
         return putObjS3(buffer_size, name);
     } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_AZURE_BLOB) {
         return putObjAzure(buffer_size, name);
+    } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_GCS) {
+        return putObjGcs(buffer_size, name);
     } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_DAOS) {
         return putObjDaos(buffer_size, name);
     } else {
@@ -2095,6 +2112,8 @@ xferBenchUtils::getObj(const std::string &name) {
         return getObjS3(name);
     } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_AZURE_BLOB) {
         return getObjAzure(name);
+    } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_GCS) {
+        return getObjGcs(name);
     } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_DAOS) {
         return getObjDaos(name);
     } else {
@@ -2122,6 +2141,8 @@ xferBenchUtils::rmObj(const std::string &name) {
         return rmObjS3(name);
     } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_AZURE_BLOB) {
         return rmObjAzure(name);
+    } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_GCS) {
+        return rmObjGcs(name);
     } else if (xferBenchConfig::backend == XFERBENCH_BACKEND_DAOS) {
         return rmObjDaos(name);
     } else {
@@ -2466,6 +2487,95 @@ xferBenchUtils::buildCommonAzCliBlobParams(const std::string &blob_name) {
                   << std::endl;
         return "";
     }
+}
+
+/*
+ * GCS helpers. They talk to the GCS JSON API with curl, so the same code works against the real
+ * service (OAuth token from `gcloud auth print-access-token`) and against an emulator
+ * (CLOUD_STORAGE_EMULATOR_ENDPOINT, no auth). Object names are [A-Za-z0-9_] only, so they need no
+ * URL encoding.
+ */
+std::string
+xferBenchUtils::buildGcsCurlCommand(const std::string &method, const std::string &name) {
+    const std::string &bucket = xferBenchConfig::gcs_bucket_name;
+    if (bucket.empty()) {
+        std::cerr << "Error: Invalid GCS bucket name" << std::endl;
+        return "";
+    }
+    const char *emulator = std::getenv("CLOUD_STORAGE_EMULATOR_ENDPOINT");
+    const std::string base =
+        (emulator && *emulator) ? std::string(emulator) : "https://storage.googleapis.com";
+    std::string cmd = "curl -sS --fail";
+    if (!(emulator && *emulator)) {
+        cmd += " -H \"Authorization: Bearer $(gcloud auth print-access-token)\"";
+    }
+    if (method == "PUT") {
+        cmd += " -X POST -H \"Content-Type: application/octet-stream\" --data-binary @/tmp/" +
+            name + " -o /dev/null \"" + base + "/upload/storage/v1/b/" + bucket +
+            "/o?uploadType=media&name=" + name + "\"";
+    } else if (method == "GET") {
+        cmd += " -o " + name + " \"" + base + "/storage/v1/b/" + bucket + "/o/" + name +
+            "?alt=media\"";
+    } else {
+        cmd += " -X DELETE -o /dev/null \"" + base + "/storage/v1/b/" + bucket + "/o/" + name +
+            "\"";
+    }
+    return cmd;
+}
+
+bool
+xferBenchUtils::putObjGcs(size_t buffer_size, const std::string &name) {
+    std::string filename = "/tmp/" + name;
+    int fd = createFile(buffer_size, filename);
+    if (fd < 0) {
+        return false;
+    }
+    std::string cmd = buildGcsCurlCommand("PUT", name);
+    if (cmd.empty()) {
+        cleanupFile(fd, filename);
+        return false;
+    }
+    std::cout << "Putting GCS object: " << name << std::endl;
+    int result = system(cmd.c_str());
+    cleanupFile(fd, filename);
+    if (result != 0) {
+        std::cerr << "Warning: Failed to put GCS object " << name << " (exit code: " << result
+                  << ")" << std::endl;
+        return false;
+    }
+    return true;
+}
+
+bool
+xferBenchUtils::getObjGcs(const std::string &name) {
+    std::string cmd = buildGcsCurlCommand("GET", name);
+    if (cmd.empty()) {
+        return false;
+    }
+    std::cout << "Getting GCS object: " << name << std::endl;
+    int result = system(cmd.c_str());
+    if (result != 0) {
+        std::cerr << "Warning: Failed to get GCS object " << name << " (exit code: " << result
+                  << ")" << std::endl;
+        return false;
+    }
+    return true;
+}
+
+bool
+xferBenchUtils::rmObjGcs(const std::string &name) {
+    std::string cmd = buildGcsCurlCommand("DELETE", name);
+    if (cmd.empty()) {
+        return false;
+    }
+    std::cout << "Removing GCS object: " << name << std::endl;
+    int result = system(cmd.c_str());
+    if (result != 0) {
+        std::cerr << "Warning: Failed to remove GCS object " << name << " (exit code: " << result
+                  << ")" << std::endl;
+        return false;
+    }
+    return true;
 }
 
 /*
