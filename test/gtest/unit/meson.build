@@ -27,6 +27,11 @@ if is_variable('obj_backend_interface')
     unit_test_deps += [obj_unit_test_dep]
 endif
 
+if is_variable('gcs_backend_interface')
+    subdir('gcs')
+    unit_test_deps += [gcs_unit_test_dep]
+endif
+
 if is_variable('redis_backend_interface')
     subdir('redis')
     unit_test_deps += [redis_unit_test_dep]
