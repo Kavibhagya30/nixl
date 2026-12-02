@@ -723,6 +723,11 @@ Both plugins use a `thread_count` init parameter; nixlbench forwards your CLI
 --obj_req_checksum TYPE    # Required checksum for S3 backend [supported, required] (default: supported)
 ```
 
+**GCS Backend:**
+```
+--gcs_bucket_name BUCKET                        # Bucket for the gcs backend (required). Use --backend gcs (lower case)
+```
+
 **AZURE_BLOB Backend:**
 ```
 --azure_blob_account_url ACCOUNT_URL              # Account URL for Azure Blob backend
@@ -1220,6 +1225,19 @@ Transfer times are higher than local storage, so consider reducing iterations:
 **Testing Options:**
 - Test read operations: `--op_type READ`
 - Validate data consistency: `--check_consistency`
+
+### GCS Backend
+The `gcs` plugin must be built (`-Denable_plugins=GCS`) and be discoverable (`NIXL_PLUGIN_DIR`). For READ runs and for
+`--check_consistency`, nixlbench uses `curl` (and `gcloud auth print-access-token` for the real service) to create,
+download and delete objects. If `CLOUD_STORAGE_EMULATOR_ENDPOINT` is set, it talks to that emulator without authentication.
+Each run creates `num_threads x num_initiator_dev` objects of `--max_block_size` bytes.
+```bash
+gcloud auth application-default login
+./nixlbench --backend gcs --gcs_bucket_name <bucket> --initiator_seg_type DRAM \
+  --num_iter 50 --warmup_iter 5 --start_block_size 65536 --max_block_size 1048576
+```
+Keep `--num_iter`, `--warmup_iter` and the block-size range small: the defaults (4 KiB to 64 MiB, 1000 iterations) send
+thousands of requests and about 140 GB, which costs money on a real bucket.
 
 ### Azure Blob Storage Backend
 For AZURE_BLOB plugin benchmarking, ETCD is optional for single instances.

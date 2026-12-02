@@ -110,6 +110,7 @@
 #define XFERBENCH_BACKEND_GUSLI "GUSLI"
 #define XFERBENCH_BACKEND_UCCL "UCCL"
 #define XFERBENCH_BACKEND_AZURE_BLOB "AZURE_BLOB"
+#define XFERBENCH_BACKEND_GCS "gcs"
 #define XFERBENCH_BACKEND_INFINIA "INFINIA"
 #define XFERBENCH_BACKEND_DOCA_MEMOS "DOCA_MEMOS"
 #define XFERBENCH_BACKEND_DAOS "DAOS"
@@ -260,6 +261,7 @@ public:
     static std::string azure_blob_account_url;
     static std::string azure_blob_container_name;
     static std::string azure_blob_connection_string;
+    static std::string gcs_bucket_name;
     static std::string daos_pool;
     static std::string daos_container;
     static std::string daos_system;
@@ -458,6 +460,14 @@ private:
     rmObjAzure(const std::string &name);
     static std::string
     buildCommonAzCliBlobParams(const std::string &blob_name);
+    static bool
+    putObjGcs(size_t buffer_size, const std::string &name);
+    static bool
+    getObjGcs(const std::string &name);
+    static bool
+    rmObjGcs(const std::string &name);
+    static std::string
+    buildGcsCurlCommand(const std::string &method, const std::string &name);
 
 public:
     static bool
