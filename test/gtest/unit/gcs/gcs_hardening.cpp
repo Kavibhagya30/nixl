@@ -10,7 +10,7 @@
 #include "mock_gcs_client.h"
 
 #include <gtest/gtest.h>
-
+#include <chrono>
 #include <atomic>
 #include <memory>
 #include <stdexcept>
@@ -265,26 +265,65 @@ TEST_F(GcsHardeningTest, ReadStaysInProgressUntilCallbackRuns) {
     EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
 }
 
-TEST_F(GcsHardeningTest, ReleaseWhileInFlightIsSafe) {
+TEST_F(GcsHardeningTest, ReleaseWaitsForInFlightOperations) {
     mock_->defer_callbacks = true;
-
     nixlBackendMD *md = nullptr;
     ASSERT_EQ(registerObject(1, "release-in-flight", md), NIXL_SUCCESS);
-
     std::vector<char> buffer(64, 'r');
     Transfer t;
     addPair(t, buffer, 1, md);
-
     ASSERT_EQ(prep(NIXL_WRITE, t), NIXL_SUCCESS);
     ASSERT_EQ(post(NIXL_WRITE, t), NIXL_IN_PROG);
 
-    // Release the request while the (mock) cloud call is still pending...
-    EXPECT_EQ(engine_->releaseReqH(t.handle), NIXL_SUCCESS);
-
-    // ...then let the late callback fire. It must not touch freed request memory.
-    mock_->runPending();
-
+    std::atomic<bool> callbacks_started{false};
+    std::thread late_callbacks([this, &callbacks_started]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        callbacks_started.store(true);
+        mock_->runPending();
+    });
+    EXPECT_EQ(engine_->releaseReqH(t.handle), NIXL_SUCCESS);   // must block until the op ended
+    EXPECT_TRUE(callbacks_started.load());
+    late_callbacks.join();
     EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+}
+
+TEST_F(GcsHardeningTest, FailedTransferKeepsReportingFailure) {
+    mock_->put_success = false;
+    nixlBackendMD *md = nullptr;
+    ASSERT_EQ(registerObject(2, "sticky-failure", md), NIXL_SUCCESS);
+    std::vector<char> buffer(32, 's');
+    Transfer t;
+    addPair(t, buffer, 2, md);
+    ASSERT_EQ(prep(NIXL_WRITE, t), NIXL_SUCCESS);
+    ASSERT_EQ(post(NIXL_WRITE, t), NIXL_IN_PROG);
+    EXPECT_EQ(engine_->checkXfer(t.handle), NIXL_ERR_BACKEND);
+    EXPECT_EQ(engine_->checkXfer(t.handle), NIXL_ERR_BACKEND);
+    EXPECT_EQ(engine_->checkXfer(t.handle), NIXL_ERR_BACKEND);
+    EXPECT_EQ(engine_->releaseReqH(t.handle), NIXL_SUCCESS);
+    EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+}
+
+TEST_F(GcsHardeningTest, WriteWithNonZeroOffsetIsRejectedSynchronously) {
+    nixlBackendMD *md = nullptr;
+    ASSERT_EQ(registerObject(5, "write-offset", md), NIXL_SUCCESS);
+    std::vector<char> buffer(16, 'o');
+    Transfer t;
+    addPair(t, buffer, 5, md, 8);
+    EXPECT_EQ(prep(NIXL_WRITE, t), NIXL_ERR_NOT_SUPPORTED);
+    EXPECT_TRUE(mock_->put_requests.empty());
+    EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+}
+
+TEST_F(GcsHardeningTest, QueryMemUsesDevIdWhenMetaInfoIsEmpty) {
+    mock_->key_exists["42"] = true;
+    nixl_reg_dlist_t descs(OBJ_SEG);
+    descs.addDesc(nixlBlobDesc(0, 0, 42, ""));
+    std::vector<nixl_query_resp_t> resp;
+    ASSERT_EQ(engine_->queryMem(descs, resp), NIXL_SUCCESS);
+    ASSERT_EQ(mock_->existence_checks.size(), 1u);
+    EXPECT_EQ(mock_->existence_checks[0], "42");
+    ASSERT_EQ(resp.size(), 1u);
+    EXPECT_TRUE(resp[0].has_value());
 }
 
 // ---------------------------------------------------------------------------
