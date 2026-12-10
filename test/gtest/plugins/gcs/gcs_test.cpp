@@ -95,6 +95,25 @@ TEST_P(setupGcsTestFixture, XferMultiBufsTest) {
     transfer.checkLocalMem();
 }
 
+TEST_P(setupGcsTestFixture, XferLargeBufferTest) {       // one 1 MiB object
+    transferHandler<DRAM_SEG, OBJ_SEG> transfer(localBackendEngine_, localBackendEngine_,
+        local_agent_name, local_agent_name, false, 1, 1024 * 1024);
+    transfer.setLocalMem();
+    transfer.testTransfer(NIXL_WRITE);
+    transfer.resetLocalMem();
+    transfer.testTransfer(NIXL_READ);
+    transfer.checkLocalMem();
+}
+TEST_P(setupGcsTestFixture, XferMultiLargeBufsTest) {    // four 256 KiB objects
+    transferHandler<DRAM_SEG, OBJ_SEG> transfer(localBackendEngine_, localBackendEngine_,
+        local_agent_name, local_agent_name, false, 4, 256 * 1024);
+    transfer.setLocalMem();
+    transfer.testTransfer(NIXL_WRITE);
+    transfer.resetLocalMem();
+    transfer.testTransfer(NIXL_READ);
+    transfer.checkLocalMem();
+}
+
 TEST_P(setupGcsTestFixture, queryMemTest) {
     transferHandler<DRAM_SEG, OBJ_SEG> transfer(
         localBackendEngine_, localBackendEngine_, local_agent_name, local_agent_name, false, 3);
