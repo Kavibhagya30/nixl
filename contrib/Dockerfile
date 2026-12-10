@@ -146,6 +146,8 @@ ARG LIBFABRIC_VERSION="v1.21.0"
 ARG LIBFABRIC_INSTALL_PATH="/usr/local"
 ARG BUILD_TYPE="release"
 ARG ABSL_TAG="lts_2025_08_14"
+ARG CRC32C_TAG="1.1.2"
+ARG GCS_SDK_TAG="v2.37.0"
 ARG GRPC_TAG="v1.73.0"
 ARG HIREDIS_VERSION="1.4.0"
 ARG APT_MIRROR=""
@@ -200,7 +202,9 @@ RUN apt-get update -y && \
     # aws-sdk-cpp dependencies
     libcurl4-openssl-dev libssl-dev uuid-dev zlib1g-dev \
     # azure-sdk-for-cpp dependencies
-    libxml2-dev
+    libxml2-dev \
+    # google-cloud-cpp (GCS plugin) dependencies
+    nlohmann-json3-dev libasio-dev
 
 # Add DOCA repo + upgrade always so the RDMA reinstall below resolves MLNX/DOCA versions.
 # Skip only the DOCA SDK install when the base image already ships it.
@@ -336,6 +340,22 @@ RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone --depth 1 
     cmake --install sdk/storage/azure-storage-common && \
     cmake --install sdk/storage/azure-storage-blobs && \
     cmake --install sdk/identity
+
+# Build crc32c and google-cloud-cpp (storage only) for the GCS plugin. Abseil comes from the build above.
+RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone --depth 1 https://github.com/google/crc32c.git --branch ${CRC32C_TAG} && \
+    cd crc32c && \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DCRC32C_BUILD_TESTS=OFF -DCRC32C_BUILD_BENCHMARKS=OFF -DCRC32C_USE_GLOG=OFF && \
+    cmake --build build --parallel ${NPROC:-$(nproc)} && \
+    cmake --install build && ldconfig
+
+RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone --depth 1 https://github.com/googleapis/google-cloud-cpp.git --branch ${GCS_SDK_TAG} && \
+    cd google-cloud-cpp && \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DCMAKE_CXX_STANDARD=20 -DGOOGLE_CLOUD_CPP_ENABLE=storage -DGOOGLE_CLOUD_CPP_WITH_MOCKS=OFF \
+        -DBUILD_TESTING=OFF -DGOOGLE_CLOUD_CPP_ENABLE_EXAMPLES=OFF && \
+    cmake --build build --parallel ${NPROC:-$(nproc)} && \
+    cmake --install build && ldconfig
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 

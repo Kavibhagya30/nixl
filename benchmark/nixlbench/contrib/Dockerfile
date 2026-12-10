@@ -133,6 +133,12 @@ RUN curl -fL --retry 9 --retry-delay 5 --retry-connrefused --connect-timeout 30 
 # Install Azure CLI
 RUN curl -sL https://aka.ms/InstallAzureCLIDeb | bash
 
+# Install Google Cloud CLI (nixlbench gcs backend uses it for an access token on real GCS)
+RUN curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg && \
+    echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" > /etc/apt/sources.list.d/google-cloud-sdk.list && \
+    apt-get update && apt-get install -y --no-install-recommends google-cloud-cli && \
+    rm -rf /var/lib/apt/lists/*
+
 # --- Stage 2a: Represents using UCX from the base image ---
 FROM os_setup_stage AS ucx_upstream_image
 RUN echo "INFO: Using UCX from base image (UCX=${UCX})."
@@ -185,6 +191,8 @@ ARG LIBFABRIC_VERSION="v1.21.0"
 ARG WGET_RETRY_OPTS
 ARG NPROC
 ARG ABSL_TAG="lts_2025_08_14"
+ARG CRC32C_TAG="1.1.2"
+ARG GCS_SDK_TAG="v2.37.0"
 ARG GRPC_TAG="v1.73.0"
 ARG HIREDIS_VERSION="1.4.0"
 
@@ -302,6 +310,24 @@ RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone --depth 1 
     cmake --install sdk/storage/azure-storage-common && \
     cmake --install sdk/storage/azure-storage-blobs && \
     cmake --install sdk/identity
+
+# google-cloud-cpp dependencies
+RUN apt-get update && apt-get install -y nlohmann-json3-dev libasio-dev
+# Build crc32c and google-cloud-cpp (storage only) for the GCS plugin. Abseil comes from the build above.
+RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone --depth 1 https://github.com/google/crc32c.git --branch ${CRC32C_TAG} && \
+    cd crc32c && \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DCRC32C_BUILD_TESTS=OFF -DCRC32C_BUILD_BENCHMARKS=OFF -DCRC32C_USE_GLOG=OFF && \
+    cmake --build build --parallel ${NPROC:-$(nproc)} && \
+    cmake --install build && ldconfig
+
+RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone --depth 1 https://github.com/googleapis/google-cloud-cpp.git --branch ${GCS_SDK_TAG} && \
+    cd google-cloud-cpp && \
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DCMAKE_CXX_STANDARD=20 -DGOOGLE_CLOUD_CPP_ENABLE=storage -DGOOGLE_CLOUD_CPP_WITH_MOCKS=OFF \
+        -DBUILD_TESTING=OFF -DGOOGLE_CLOUD_CPP_ENABLE_EXAMPLES=OFF && \
+    cmake --build build --parallel ${NPROC:-$(nproc)} && \
+    cmake --install build && ldconfig
 
 RUN --mount=type=secret,id=ghconfig,target=/root/.gitconfig git clone https://github.com/nvidia/gusli.git && \
     cd gusli && \
