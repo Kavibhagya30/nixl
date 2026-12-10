@@ -350,7 +350,7 @@ NB_ARG_STRING(azure_blob_connection_string,
               "local testing)");
 
 // GCS options - only used when backend is gcs
-NB_ARG_STRING(gcs_bucket_name, "", "Bucket name for the gcs backend");
+NB_ARG_STRING(gcs_bucket_name, "", "Bucket name for the GCS backend");
 
 // DAOS options - data transfers use libdfs directly. The dfuse path is used only by
 // NIXLBench to seed READ tests, validate WRITE tests, and remove benchmark objects.
