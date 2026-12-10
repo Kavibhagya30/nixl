@@ -173,7 +173,7 @@ TEST_F(GcsTestFixture, ReadTransferCallsMockClient) {
         remoteMetadata));
     nixlBackendReqH* handle = nullptr;
     ASSERT_EQ(engine_->prepXfer(
-              NIXL_WRITE, localDescs, remoteDescs,
+              NIXL_READ, localDescs, remoteDescs,
               initParams_.localAgent,
               initParams_.localAgent,
               handle, nullptr),
