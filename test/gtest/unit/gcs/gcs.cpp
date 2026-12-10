@@ -103,7 +103,7 @@ TEST_F(GcsTestFixture, WriteTransferCallsMockClient) {
         localMetadata));
 
     remoteDescs.addDesc(nixlMetaDesc(
-        16,
+        0,
         buffer.size(),
         remoteDesc.devId,
         remoteMetadata));
@@ -127,7 +127,7 @@ TEST_F(GcsTestFixture, WriteTransferCallsMockClient) {
     EXPECT_EQ(mockClient_->put_requests[0].data_ptr,
               reinterpret_cast<uintptr_t>(buffer.data()));
     EXPECT_EQ(mockClient_->put_requests[0].data_len, buffer.size());
-    EXPECT_EQ(mockClient_->put_requests[0].offset, 16);
+    EXPECT_EQ(mockClient_->put_requests[0].offset, 0);
 
     EXPECT_EQ(engine_->checkXfer(handle), NIXL_SUCCESS);
 
