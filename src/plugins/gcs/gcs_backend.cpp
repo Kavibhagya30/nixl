@@ -60,37 +60,62 @@ isValidPrepXferParams(
     return true;
 }
 
+bool
+hasUnsupportedWriteOffset(const nixl_xfer_op_t &operation, const nixl_meta_dlist_t &remote) {
+    if (operation != NIXL_WRITE) {
+        return false;
+    }
+    for (int i = 0; i < remote.descCount(); ++i) {
+        if (remote[i].addr != 0) {
+            NIXL_ERROR << "GCS WRITE does not support a non-zero object offset";
+            return true;
+        }
+    }
+    return false;
+}
+
 class nixlGcsBackendReqH : public nixlBackendReqH {
 public:
     std::vector<std::future<nixl_status_t>>
         statusFutures_;
 
-    nixl_status_t
-    getOverallStatus()
-    {
-        auto it = statusFutures_.begin();
-
-        while (it != statusFutures_.end()) {
-            if (it->wait_for(
-                    std::chrono::seconds(0)) ==
-                std::future_status::ready) {
-
-                const auto status = it->get();
-
-                if (status != NIXL_SUCCESS) {
-                    statusFutures_.clear();
-                    return status;
-                }
-
-                it = statusFutures_.erase(it);
-            }
-            else {
-                return NIXL_IN_PROG;
+    ~nixlGcsBackendReqH() override {
+        for (auto &future : statusFutures_) {
+            if (future.valid()) {
+                future.wait();
             }
         }
-
-        return NIXL_SUCCESS;
     }
+ 
+    nixl_status_t
+    getOverallStatus() {
+        if (final_status_ != NIXL_IN_PROG) {
+            return final_status_;
+        }
+        bool pending = false;
+        for (auto &future : statusFutures_) {
+            if (!future.valid()) {
+                continue;
+            }
+            if (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                pending = true;
+                continue;
+            }
+            const auto status = future.get();
+            if (status != NIXL_SUCCESS && first_error_ == NIXL_SUCCESS) {
+                first_error_ = status;
+            }
+        }
+        if (pending) {
+            return NIXL_IN_PROG;
+        }
+        final_status_ = first_error_;
+        return final_status_;
+    }
+
+private:
+    nixl_status_t first_error_ = NIXL_SUCCESS;
+    nixl_status_t final_status_ = NIXL_IN_PROG;
 };
 
 class nixlGcsMetadata : public nixlBackendMD {
@@ -234,6 +259,63 @@ nixlGcsEngineImpl::registerMem(
 }
 
 nixl_status_t
+nixlGcsEngineImpl::queryMem(const nixl_reg_dlist_t &descs,
+                            std::vector<nixl_query_resp_t> &resp) const {
+    resp.assign(descs.descCount(), std::nullopt);
+    if (!gcsClient_) {
+        return NIXL_ERR_BACKEND;
+    }
+
+    enum queryState : int { query_pending, query_exists, query_missing, query_failed };
+    struct queryShared {
+        std::promise<void> promise;
+        std::atomic<int> state{query_pending};
+    };
+
+    std::vector<std::shared_ptr<queryShared>> queries;
+    std::vector<std::future<void>> futures;
+    queries.reserve(descs.descCount());
+    futures.reserve(descs.descCount());
+    constexpr auto timeout = std::chrono::seconds(30);
+
+    for (int i = 0; i < descs.descCount(); ++i) {
+        const auto &desc = descs[i];
+        const std::string object_key =
+            desc.metaInfo.empty() ? std::to_string(desc.devId) : desc.metaInfo;   // same rule as registerMem
+
+        auto query = std::make_shared<queryShared>();
+        futures.push_back(query->promise.get_future());
+        gcsClient_->checkObjectExistsAsync(object_key, [query](std::optional<bool> exists) {
+            int expected = query_pending;
+            const int next = !exists.has_value() ? query_failed : (*exists ? query_exists : query_missing);
+            if (query->state.compare_exchange_strong(expected, next)) {   // first outcome wins
+                query->promise.set_value();
+            }
+        });
+        queries.push_back(std::move(query));
+    }
+
+    for (size_t i = 0; i < futures.size(); ++i) {
+        if (futures[i].wait_for(timeout) == std::future_status::timeout) {
+            int expected = query_pending;
+            if (queries[i]->state.compare_exchange_strong(expected, query_failed)) {
+                NIXL_ERROR << "GCS object existence query timed out";
+            }
+        }
+    }
+
+    bool has_error = false;
+    for (size_t i = 0; i < queries.size(); ++i) {
+        switch (queries[i]->state.load()) {
+        case query_exists: resp[i] = nixl_query_resp_t{nixl_b_params_t{}}; break;
+        case query_failed: has_error = true; break;
+        default: break;
+        }
+    }
+    return has_error ? NIXL_ERR_BACKEND : NIXL_SUCCESS;
+}
+
+nixl_status_t
 nixlGcsEngineImpl::deregisterMem(
     nixlBackendMD *meta)
 {
@@ -263,121 +345,6 @@ nixlGcsEngineImpl::deregisterMem(
 }
 
 nixl_status_t
-nixlGcsEngineImpl::queryMem(
-    const nixl_reg_dlist_t &descs,
-    std::vector<nixl_query_resp_t> &resp) const
-{
-    resp.assign(
-        descs.descCount(),
-        std::nullopt);
-
-    if (!gcsClient_) {
-        return NIXL_ERR_BACKEND;
-    }
-
-    struct QueryState {
-        std::shared_ptr<std::promise<void>> promise;
-        std::shared_ptr<std::atomic<bool>> completed;
-    };
-
-    std::vector<std::future<void>> futures;
-    std::vector<QueryState> states;
-
-    futures.reserve(descs.descCount());
-    states.reserve(descs.descCount());
-
-    std::atomic<bool> has_error{false};
-
-    constexpr auto timeout =
-        std::chrono::seconds(30);
-
-    for (int i = 0;
-         i < descs.descCount();
-         ++i) {
-
-        const auto &desc = descs[i];
-
-        auto state =
-            QueryState{
-                std::make_shared<std::promise<void>>(),
-                std::make_shared<std::atomic<bool>>(false)};
-
-        auto future =
-            state.promise->get_future();
-
-        gcsClient_->checkObjectExistsAsync(
-            desc.metaInfo,
-            [&resp,
-             &has_error,
-             i,
-             promise = state.promise,
-             completed = state.completed](
-                std::optional<bool> exists) {
-
-                if (completed->exchange(true)) {
-                    return;
-                }
-
-                if (!exists.has_value()) {
-                    has_error.store(
-                        true,
-                        std::memory_order_relaxed);
-                }
-                else if (*exists) {
-                    resp[i] =
-                        nixl_query_resp_t{
-                            nixl_b_params_t{}};
-                }
-
-                try {
-                    promise->set_value();
-                }
-                catch (...) {
-                }
-            });
-
-        futures.push_back(
-            std::move(future));
-
-        states.push_back(
-            std::move(state));
-    }
-
-    for (size_t i = 0;
-         i < futures.size();
-         ++i) {
-
-        if (futures[i].wait_for(timeout) ==
-            std::future_status::timeout) {
-
-            if (!states[i].completed->exchange(true)) {
-                has_error.store(
-                    true,
-                    std::memory_order_relaxed);
-
-                try {
-                    states[i].promise->set_value();
-                }
-                catch (...) {
-                }
-            }
-
-            NIXL_ERROR
-                << "GCS object existence query timed out";
-        }
-    }
-
-    for (auto &future : futures) {
-        future.wait();
-    }
-
-    return has_error.load(
-               std::memory_order_relaxed)
-        ? NIXL_ERR_BACKEND
-        : NIXL_SUCCESS;
-}
-
-nixl_status_t
 nixlGcsEngineImpl::prepXfer(
     const nixl_xfer_op_t &operation,
     const nixl_meta_dlist_t &local,
@@ -396,6 +363,10 @@ nixlGcsEngineImpl::prepXfer(
             remote_agent,
             local_agent)) {
         return NIXL_ERR_INVALID_PARAM;
+    }
+
+    if (hasUnsupportedWriteOffset(operation, remote)) {
+        return NIXL_ERR_NOT_SUPPORTED;
     }
 
     auto request =
@@ -424,6 +395,9 @@ nixlGcsEngineImpl::postXfer(
 
     auto *request =
         static_cast<nixlGcsBackendReqH *>(handle);
+    if (hasUnsupportedWriteOffset(operation, remote)) {
+        return NIXL_ERR_NOT_SUPPORTED;
+    }
     // Validate all object mappings before starting any transfers.
     // Validate all object metadata before submitting transfers.
     for (int i = 0; i < local.descCount(); ++i) {

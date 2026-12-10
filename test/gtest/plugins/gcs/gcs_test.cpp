@@ -38,7 +38,7 @@ nixl_b_params_t gcs_params;
 const std::string local_agent_name = "Agent1";
 const std::string test_key_prefix = "test-obj-key-";
 const nixlBackendInitParams gcs_test_params = {.localAgent = local_agent_name,
-                                               .type = "gcs",
+                                               .type = "GCS",
                                                .customParams = &gcs_params,
                                                .enableProgTh = false,
                                                .pthrDelay = 0,
