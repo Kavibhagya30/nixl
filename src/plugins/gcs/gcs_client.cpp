@@ -1,5 +1,18 @@
 /*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 #include "gcs_client.h"
@@ -48,8 +61,7 @@ makeOptions(const GcsClientConfig &config) {
 
     auto options =
         google::cloud::Options{}
-            .set<gcs::RetryPolicyOption>(
-                std::make_shared<gcs::LimitedErrorCountRetryPolicy>(3))
+            .set<gcs::RetryPolicyOption>(std::make_shared<gcs::LimitedErrorCountRetryPolicy>(3))
             .set<gcs::BackoffPolicyOption>(std::make_shared<gcs::ExponentialBackoffPolicy>(
                 std::chrono::milliseconds(500), std::chrono::seconds(2), 2.0))
             .set<gcs::TransferStallTimeoutOption>(std::chrono::seconds(30));
@@ -58,8 +70,7 @@ makeOptions(const GcsClientConfig &config) {
         options.set<gcs::IdempotencyPolicyOption>(
             std::make_shared<gcs::AlwaysRetryIdempotencyPolicy>());
     } else {
-        options.set<gcs::IdempotencyPolicyOption>(
-            std::make_shared<gcs::StrictIdempotencyPolicy>());
+        options.set<gcs::IdempotencyPolicyOption>(std::make_shared<gcs::StrictIdempotencyPolicy>());
     }
     return options;
 }
@@ -73,7 +84,8 @@ public:
           bucket_(bucket),
           maxPending_(std::max<size_t>(1, config.maxPending)),
           pool_(std::max<size_t>(1, config.numThreads)) {
-        NIXL_INFO << "GCS client: bucket=" << bucket_ << ", threads=" << std::max<size_t>(1, config.numThreads)
+        NIXL_INFO << "GCS client: bucket=" << bucket_
+                  << ", threads=" << std::max<size_t>(1, config.numThreads)
                   << ", max_pending=" << maxPending_
                   << ", retry_non_idempotent=" << (config.retryNonIdempotent ? "true" : "false");
     }
@@ -198,8 +210,9 @@ GcsClient::putObjectAsync(std::string_view key,
                     const auto &metadata = stream.metadata();
                     success = metadata.ok();
                     if (!success) {
-                        NIXL_ERROR << "GCS PUT status: bucket=" << bucket << ", object=" << object_key
-                                   << ", " << describe(metadata.status());
+                        NIXL_ERROR << "GCS PUT status: bucket=" << bucket
+                                   << ", object=" << object_key << ", "
+                                   << describe(metadata.status());
                     }
                 }
             }
@@ -260,11 +273,12 @@ GcsClient::getObjectAsync(std::string_view key,
                     }
                 } else {
                     // ReadRange is [begin, end): the end offset is exclusive.
-                    auto stream = client.ReadObject(
-                        bucket,
-                        object_key,
-                        google::cloud::storage::ReadRange(static_cast<std::int64_t>(offset),
-                                                          static_cast<std::int64_t>(offset + data_len)));
+                    auto stream =
+                        client.ReadObject(bucket,
+                                          object_key,
+                                          google::cloud::storage::ReadRange(
+                                              static_cast<std::int64_t>(offset),
+                                              static_cast<std::int64_t>(offset + data_len)));
 
                     stream.read(reinterpret_cast<char *>(data_ptr),
                                 static_cast<std::streamsize>(data_len));
@@ -276,8 +290,9 @@ GcsClient::getObjectAsync(std::string_view key,
                     success = (bytes_read == static_cast<std::streamsize>(data_len)) && status_ok;
 
                     if (!status_ok) {
-                        NIXL_ERROR << "GCS GET status: bucket=" << bucket << ", object=" << object_key
-                                   << ", " << describe(stream.status());
+                        NIXL_ERROR << "GCS GET status: bucket=" << bucket
+                                   << ", object=" << object_key << ", "
+                                   << describe(stream.status());
                     } else if (!success) {
                         NIXL_ERROR << "GCS GET short read: object=" << object_key
                                    << ", expected=" << data_len << ", got=" << bytes_read

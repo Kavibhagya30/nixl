@@ -948,7 +948,8 @@ xferBenchConfig::loadParams(void) {
         if (backend == XFERBENCH_BACKEND_GCS) {
             gcs_bucket_name = NB_ARG(gcs_bucket_name);
             if (gcs_bucket_name.empty()) {
-                std::cerr << "Error: --gcs_bucket_name is required for the gcs backend" << std::endl;
+                std::cerr << "Error: --gcs_bucket_name is required for the GCS backend"
+                          << std::endl;
                 return -1;
             }
         }
@@ -2517,8 +2518,8 @@ xferBenchUtils::buildGcsCurlCommand(const std::string &method, const std::string
         cmd += " -o " + name + " \"" + base + "/storage/v1/b/" + bucket + "/o/" + name +
             "?alt=media\"";
     } else {
-        cmd += " -X DELETE -o /dev/null \"" + base + "/storage/v1/b/" + bucket + "/o/" + name +
-            "\"";
+        cmd +=
+            " -X DELETE -o /dev/null \"" + base + "/storage/v1/b/" + bucket + "/o/" + name + "\"";
     }
     return cmd;
 }

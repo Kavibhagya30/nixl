@@ -725,7 +725,7 @@ Both plugins use a `thread_count` init parameter; nixlbench forwards your CLI
 
 **GCS Backend:**
 ```
---gcs_bucket_name BUCKET                        # Bucket for the gcs backend (required). Use --backend gcs (lower case)
+--gcs_bucket_name BUCKET                        # Bucket name for GCS backend (required)
 ```
 
 **AZURE_BLOB Backend:**
@@ -1233,7 +1233,7 @@ download and delete objects. If `CLOUD_STORAGE_EMULATOR_ENDPOINT` is set, it tal
 Each run creates `num_threads x num_initiator_dev` objects of `--max_block_size` bytes.
 ```bash
 gcloud auth application-default login
-./nixlbench --backend gcs --gcs_bucket_name <bucket> --initiator_seg_type DRAM \
+./nixlbench --backend GCS --gcs_bucket_name <bucket> --initiator_seg_type DRAM \
   --num_iter 50 --warmup_iter 5 --start_block_size 65536 --max_block_size 1048576
 ```
 Keep `--num_iter`, `--warmup_iter` and the block-size range small: the defaults (4 KiB to 64 MiB, 1000 iterations) send

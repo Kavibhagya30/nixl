@@ -1,5 +1,18 @@
 /*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 // Additional unit tests for the GCS backend: registration rules, asynchronous completion,
@@ -192,7 +205,8 @@ TEST_F(GcsHardeningTest, ConcurrentRegisterAndDeregisterIsSafe) {
             for (int i = 0; i < kIterations; ++i) {
                 // Each thread owns its own devIds, so every registration must succeed.
                 const uint64_t dev_id = static_cast<uint64_t>(t) * 1000 + (i % 10);
-                const std::string key = "thread-" + std::to_string(t) + "-" + std::to_string(i % 10);
+                const std::string key =
+                    "thread-" + std::to_string(t) + "-" + std::to_string(i % 10);
 
                 nixlBlobDesc desc{};
                 desc.devId = dev_id;
@@ -203,11 +217,15 @@ TEST_F(GcsHardeningTest, ConcurrentRegisterAndDeregisterIsSafe) {
                     ++failures;
                     continue;
                 }
-                if (engine_->deregisterMem(md) != NIXL_SUCCESS) ++failures;
+                if (engine_->deregisterMem(md) != NIXL_SUCCESS) {
+                    ++failures;
+                }
             }
         });
     }
-    for (auto &th : threads) th.join();
+    for (auto &th : threads) {
+        th.join();
+    }
 
     EXPECT_EQ(failures.load(), 0);
 }
@@ -259,7 +277,9 @@ TEST_F(GcsHardeningTest, ReadStaysInProgressUntilCallbackRuns) {
     mock_->runPending();
 
     EXPECT_EQ(engine_->checkXfer(t.handle), NIXL_SUCCESS);
-    for (char c : buffer) EXPECT_EQ(static_cast<uint8_t>(c), 0x5A);
+    for (char c : buffer) {
+        EXPECT_EQ(static_cast<uint8_t>(c), 0x5A);
+    }
 
     EXPECT_EQ(engine_->releaseReqH(t.handle), NIXL_SUCCESS);
     EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
@@ -314,7 +334,9 @@ TEST_F(GcsHardeningTest, MultiDescriptorWriteUsesEachObjectKey) {
 
     EXPECT_EQ(engine_->checkXfer(t.handle), NIXL_SUCCESS);
     EXPECT_EQ(engine_->releaseReqH(t.handle), NIXL_SUCCESS);
-    for (auto *md : mds) EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+    for (auto *md : mds) {
+        EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+    }
 }
 
 TEST_F(GcsHardeningTest, MultiDescriptorWriteReportsOneFailure) {
@@ -335,7 +357,9 @@ TEST_F(GcsHardeningTest, MultiDescriptorWriteReportsOneFailure) {
     EXPECT_EQ(engine_->checkXfer(t.handle), NIXL_ERR_BACKEND);
 
     EXPECT_EQ(engine_->releaseReqH(t.handle), NIXL_SUCCESS);
-    for (auto *md : mds) EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+    for (auto *md : mds) {
+        EXPECT_EQ(engine_->deregisterMem(md), NIXL_SUCCESS);
+    }
 }
 
 TEST_F(GcsHardeningTest, NothingIsSubmittedIfAnyDescriptorHasNoMetadata) {
@@ -413,10 +437,16 @@ TEST_F(GcsHardeningTest, PrepXferRejectsInvalidParameters) {
     {
         nixl_meta_dlist_t local(VRAM_SEG);
         nixl_meta_dlist_t remote(OBJ_SEG);
-        local.addDesc(nixlMetaDesc(reinterpret_cast<uintptr_t>(buffer.data()), buffer.size(), 0, nullptr));
+        local.addDesc(
+            nixlMetaDesc(reinterpret_cast<uintptr_t>(buffer.data()), buffer.size(), 0, nullptr));
         remote.addDesc(nixlMetaDesc(0, buffer.size(), 700, md));
-        EXPECT_EQ(engine_->prepXfer(NIXL_WRITE, local, remote, initParams_.localAgent,
-                                    initParams_.localAgent, handle, nullptr),
+        EXPECT_EQ(engine_->prepXfer(NIXL_WRITE,
+                                    local,
+                                    remote,
+                                    initParams_.localAgent,
+                                    initParams_.localAgent,
+                                    handle,
+                                    nullptr),
                   NIXL_ERR_INVALID_PARAM);
     }
 
@@ -424,10 +454,16 @@ TEST_F(GcsHardeningTest, PrepXferRejectsInvalidParameters) {
     {
         nixl_meta_dlist_t local(DRAM_SEG);
         nixl_meta_dlist_t remote(DRAM_SEG);
-        local.addDesc(nixlMetaDesc(reinterpret_cast<uintptr_t>(buffer.data()), buffer.size(), 0, nullptr));
+        local.addDesc(
+            nixlMetaDesc(reinterpret_cast<uintptr_t>(buffer.data()), buffer.size(), 0, nullptr));
         remote.addDesc(nixlMetaDesc(0, buffer.size(), 700, md));
-        EXPECT_EQ(engine_->prepXfer(NIXL_WRITE, local, remote, initParams_.localAgent,
-                                    initParams_.localAgent, handle, nullptr),
+        EXPECT_EQ(engine_->prepXfer(NIXL_WRITE,
+                                    local,
+                                    remote,
+                                    initParams_.localAgent,
+                                    initParams_.localAgent,
+                                    handle,
+                                    nullptr),
                   NIXL_ERR_INVALID_PARAM);
     }
 

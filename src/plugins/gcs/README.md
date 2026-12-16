@@ -85,21 +85,21 @@ import ctypes
 from nixl._api import nixl_agent, nixl_agent_config
 
 agent = nixl_agent("agent1", nixl_agent_config(backends=[]))
-agent.create_backend("gcs", {"bucket": "my-bucket"})
+agent.create_backend("GCS", {"bucket": "my-bucket"})
 
 size = 4096
 src = ctypes.create_string_buffer(b"x" * size, size)
 dst = ctypes.create_string_buffer(size)
 src_addr, dst_addr = ctypes.addressof(src), ctypes.addressof(dst)
 
-agent.register_memory([(src_addr, size, 0, "")], "DRAM", backends=["gcs"])
-agent.register_memory([(dst_addr, size, 0, "")], "DRAM", backends=["gcs"])
-agent.register_memory([(0, size, 10, "my-prefix/object-1")], "OBJ", backends=["gcs"])
+agent.register_memory([(src_addr, size, 0, "")], "DRAM", backends=["GCS"])
+agent.register_memory([(dst_addr, size, 0, "")], "DRAM", backends=["GCS"])
+agent.register_memory([(0, size, 10, "my-prefix/object-1")], "OBJ", backends=["GCS"])
 
 obj = agent.get_xfer_descs([(0, size, 10)], "OBJ")
 for op, buf_addr in (("WRITE", src_addr), ("READ", dst_addr)):
     local = agent.get_xfer_descs([(buf_addr, size, 0)], "DRAM")
-    handle = agent.initialize_xfer(op, local, obj, "agent1", backends=["gcs"])
+    handle = agent.initialize_xfer(op, local, obj, "agent1", backends=["GCS"])
     state = agent.transfer(handle)
     while state not in ("DONE", "ERR"):
         state = agent.check_xfer_state(handle)
@@ -107,7 +107,7 @@ for op, buf_addr in (("WRITE", src_addr), ("READ", dst_addr)):
     assert state == "DONE", f"{op} ended in {state}"
 ```
 
-C++: `nixl_b_params_t params = {{"bucket", "my-bucket"}}; agent.createBackend("gcs", params, backend);`
+C++: `nixl_b_params_t params = {{"bucket", "my-bucket"}}; agent.createBackend("GCS", params, backend);`
 
 ## Tests
 

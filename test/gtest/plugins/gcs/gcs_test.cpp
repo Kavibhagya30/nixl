@@ -16,6 +16,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <chrono>
 #include <cstdlib>
 #include <string>
 #include <google/cloud/storage/client.h>
@@ -42,16 +43,16 @@ const nixlBackendInitParams gcs_test_params = {.localAgent = local_agent_name,
                                                .customParams = &gcs_params,
                                                .enableProgTh = false,
                                                .pthrDelay = 0,
-                                               .syncMode =
-                                                   nixl_thread_sync_t::NIXL_THREAD_SYNC_RW};
+                                               .syncMode = nixl_thread_sync_t::NIXL_THREAD_SYNC_RW};
 
 class setupGcsTestFixture : public setupBackendTestFixture {
 protected:
     void
     SetUp() override {
         const char *bucket = std::getenv("NIXL_GCS_BUCKET");
-        ASSERT_TRUE(bucket && bucket[0] != '\0')
-            << "NIXL_GCS_BUCKET environment variable must be set to run GCS plugin tests";
+        if (!bucket || bucket[0] == '\0') {
+            GTEST_SKIP() << "NIXL_GCS_BUCKET is not set; skipping GCS plugin tests";
+        }
         bucket_ = bucket;
         gcs_params["bucket"] = bucket_;
         localBackendEngine_ = std::make_shared<nixlGcsEngine>(&GetParam());
@@ -63,7 +64,9 @@ protected:
         if (bucket_.empty()) {
             return;
         }
-        auto client = gcs_sdk::Client();
+        // Bounded retry: the SDK default retries transient errors for 15 minutes.
+        auto client = gcs_sdk::Client(google::cloud::Options{}.set<gcs_sdk::RetryPolicyOption>(
+            gcs_sdk::LimitedTimeRetryPolicy(std::chrono::seconds(10)).clone()));
         for (auto &&object : client.ListObjects(bucket_, gcs_sdk::Prefix(test_key_prefix))) {
             if (object) {
                 (void)client.DeleteObject(bucket_, object->name());
